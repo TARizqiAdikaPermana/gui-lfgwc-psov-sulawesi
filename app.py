@@ -1,3 +1,4 @@
+import io
 import time
 import numpy as np
 import pandas as pd
@@ -6,7 +7,6 @@ import streamlit as st
 from core_lfgwc import (
     DEFAULT_SHEET_ID,
     DEFAULT_SHEET_NAME,
-    MAPPING_KAB_DEFAULT,
     PALET_KLASTER,
     bangun_W_dstd,
     bangun_matriks_spasial,
@@ -25,9 +25,6 @@ from core_lfgwc import (
     validasi_dan_integrasi_data,
 )
 
-# ==============================================================================
-# KONFIGURASI HALAMAN & GAYA TIPOGRAFI AKADEMIS
-# ==============================================================================
 st.set_page_config(
     page_title="Sistem Klaster Spasial LFGWC & LFGWC-PSO-V — Pulau Sulawesi",
     page_icon="🗺️",
@@ -100,9 +97,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# ==============================================================================
-# INISIALISASI SESSION STATE & CACHE SPASIAL
-# ==============================================================================
 if "df_input_aktif" not in st.session_state:
     st.session_state["df_input_aktif"] = None
 if "sumber_data_label" not in st.session_state:
@@ -126,17 +120,14 @@ def get_template_excel_bytes():
         {
             "Provinsi": ["Gorontalo", "Sulawesi Selatan", "Sulawesi Tengah"],
             "Kab/Kota": ["Boalemo", "Kota Makassar", "Morowali"],
-            "X1": [68.50, 83.20, 72.10],
-            "X2": [14.20, 4.50, 12.30],
-            "X3": [8.15, 11.40, 8.90],
+            "V1": [68.50, 83.20, 72.10],
+            "V2": [14.20, 4.50, 12.30],
+            "V3": [8.15, 11.40, 8.90],
         }
     )
     return ekspor_paket_excel({"Template_Sulawesi": df_tpl})
 
 
-# ==============================================================================
-# HEADER UTAMA APLIKASI
-# ==============================================================================
 st.markdown(
     """
     <div class="header-banner">
@@ -154,13 +145,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Muat data spasial Sulawesi (cached)
 with st.spinner("Memuat batas administrasi 81 Kabupaten/Kota Pulau Sulawesi..."):
-    peta_sulawesi, info_peta = get_peta_sulawesi_cached()
+    peta_sulawesi, _ = get_peta_sulawesi_cached()
 
-# ==============================================================================
-# SIDEBAR: SUMBER DATA & FORM PARAMETER EKSEKUSI
-# ==============================================================================
 with st.sidebar:
     st.markdown("### 1. Sumber Data Variabel")
     sumber_opsi = st.radio(
@@ -174,7 +161,7 @@ with st.sidebar:
     )
 
     if sumber_opsi == "Data Default Skripsi (81 Kab/Kota)":
-        if st.button("📥 Muat Data Default Skripsi", use_container_width=True, type="primary"):
+        if st.button("📥 Muat Data Default Skripsi", width="stretch", type="primary"):
             try:
                 url_def = ekstrak_url_gsheet(DEFAULT_SHEET_ID, DEFAULT_SHEET_NAME)
                 df_loaded = pd.read_csv(url_def)
@@ -192,7 +179,7 @@ with st.sidebar:
             help="Pastikan akses berbagi disetel ke 'Siapa saja yang memiliki link (Pelihat)'.",
         )
         nama_sheet_in = st.text_input("Nama Sheet (opsional jika link tanpa gid):", value="Sulawesi")
-        if st.button("🔗 Ambil Data dari Link", use_container_width=True, type="primary"):
+        if st.button("🔗 Ambil Data dari Link", width="stretch", type="primary"):
             if not link_gsheet.strip():
                 st.warning("Masukkan tautan atau ID Google Spreadsheet terlebih dahulu.")
             else:
@@ -213,7 +200,7 @@ with st.sidebar:
             data=get_template_excel_bytes(),
             file_name="Template_Input_Sulawesi.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            use_container_width=True,
+            width="stretch",
         )
         if file_up is not None:
             try:
@@ -231,16 +218,12 @@ with st.sidebar:
 
     st.divider()
 
-    # ==========================================================================
-    # FORM PARAMETER MODEL (st.form AGAR TIDAK RE-RUN SAAT UBAH SLIDER)
-    # ==========================================================================
     st.markdown("### 2. Konfigurasi & Parameter Uji")
     with st.form("form_parameter_analisis"):
         jenis_data = st.radio(
             "Cakupan Observasi:",
             ["Data Populasi (Sensus)", "Data Sampel (Aktifkan Uji KMO)"],
             index=0,
-            help="Pilih 'Data Sampel' apabila wilayah yang dianalisis merupakan sebagian dari 81 Kab/Kota Sulawesi.",
         )
 
         metode_analisis = st.selectbox(
@@ -252,14 +235,7 @@ with st.sidebar:
         st.markdown("**Parameter Spasial & LFGWC**")
         c_klaster = st.number_input("Jumlah Klaster (c):", min_value=2, max_value=15, value=7, step=1)
         m_fuzz = st.number_input("Pembobot Fuzzy (m):", min_value=1.1, max_value=5.0, value=2.0, step=0.1)
-        beta_val = st.slider(
-            "Bobot Spasial (beta):",
-            min_value=0.0,
-            max_value=1.0,
-            value=0.25,
-            step=0.05,
-            help="Bobot non-spasial alpha = 1 - beta.",
-        )
+        beta_val = st.slider("Bobot Spasial (beta):", min_value=0.0, max_value=1.0, value=0.25, step=0.05)
         mode_dthr = st.selectbox(
             "Ambang Batas Jarak (d_thr):",
             ["Optimal (Otomatis dari Jarak Tetangga Terdekat)", "Input Manual (km)"],
@@ -299,8 +275,7 @@ with st.sidebar:
             max_stagnan_pso = st.number_input("Batas Stagnan:", min_value=10, max_value=1000, value=100, step=10)
 
         random_seed = st.number_input("Random Seed:", min_value=0, max_value=999999999999999, value=24050123130059, step=1)
-
-        tombol_eksekusi = st.form_submit_button("🚀 Jalankan Analisis Klaster", use_container_width=True, type="primary")
+        tombol_eksekusi = st.form_submit_button("🚀 Jalankan Analisis Klaster", width="stretch", type="primary")
 
     st.divider()
     st.markdown("**Palet Warna Klaster Aktif**")
@@ -311,15 +286,11 @@ with st.sidebar:
     )
     st.markdown(swatches_html, unsafe_allow_html=True)
 
-# ==============================================================================
-# VALIDASI INPUT OTOMATIS SEBELUM EKSEKUSI
-# ==============================================================================
 if st.session_state["df_input_aktif"] is None:
     st.info(
         "Silakan pilih sumber data pada panel sebelah kiri (klik **Muat Data Default Skripsi**, masukkan tautan Google Spreadsheet, "
         "atau unggah file Excel/CSV) untuk memulai validasi dan analisis."
     )
-    # Tetap tampilkan tab Panduan & Glosarium agar dapat dibaca kapan saja
     with st.expander("📖 Buka Petunjuk Penggunaan & Glosarium Akademis"):
         st.download_button(
             "⬇️ Unduh Buku Panduan Pengguna (PDF)",
@@ -336,16 +307,16 @@ hasil_validasi = validasi_dan_integrasi_data(
     koreksi_manual=st.session_state["koreksi_nama_manual"],
 )
 
-# Panel Status Validasi Pra-Eksekusi
 with st.container():
     col_info1, col_info2, col_info3 = st.columns([2, 1, 1])
     col_info1.markdown(f"**Sumber Data Aktif:** `{st.session_state['sumber_data_label']}`")
     col_info2.markdown(f"**Baris Input:** `{len(df_raw_aktif)} wilayah`")
-    col_info3.markdown(f"**Variabel Terdeteksi:** `{len(hasil_validasi['kolom_variabel'])} variabel`")
+    var_teks = ", ".join(hasil_validasi["kolom_v_asli"]) if hasil_validasi["kolom_v_asli"] else "-"
+    col_info3.markdown(f"**Variabel Terdeteksi ($p={len(hasil_validasi['kolom_variabel'])}$):** `{var_teks}`")
 
     if not hasil_validasi["tabel_penyeragaman"].empty:
         with st.expander("ℹ️ Log Penyeragaman Otomatis Nama Kabupaten/Kota", expanded=False):
-            st.dataframe(hasil_validasi["tabel_penyeragaman"], use_container_width=True, hide_index=True)
+            st.dataframe(hasil_validasi["tabel_penyeragaman"], width="stretch", hide_index=True)
 
     for warn_msg in hasil_validasi["warnings"]:
         st.warning(f"⚠️ **Peringatan Data:** {warn_msg}")
@@ -356,11 +327,7 @@ with st.container():
 
         if not hasil_validasi["tabel_mismatch"].empty:
             st.markdown("#### Perbaikan Nama Kabupaten/Kota yang Tidak Cocok")
-            st.caption(
-                "Nama wilayah di bawah ini berbeda ejaan dengan peta GeoJSON Pulau Sulawesi. "
-                "Klik tombol di bawah untuk menerapkan saran pencocokan otomatis atau sesuaikan pada file sumber."
-            )
-            st.dataframe(hasil_validasi["tabel_mismatch"], use_container_width=True, hide_index=True)
+            st.dataframe(hasil_validasi["tabel_mismatch"], width="stretch", hide_index=True)
             if st.button("✨ Terapkan Saran Pencocokan Nama Otomatis"):
                 tambahan_map = {}
                 for _, row_m in hasil_validasi["tabel_mismatch"].iterrows():
@@ -371,11 +338,10 @@ with st.container():
                 st.rerun()
 
         if not hasil_validasi["info_missing"].empty:
-            st.dataframe(hasil_validasi["info_missing"], use_container_width=True, hide_index=True)
+            st.dataframe(hasil_validasi["info_missing"], width="stretch", hide_index=True)
 
         st.stop()
 
-# Validasi Kewajaran Parameter
 df_final = hasil_validasi["df_final"]
 kolom_x = hasil_validasi["kolom_variabel"]
 n_wilayah = len(df_final)
@@ -388,32 +354,26 @@ if c_klaster >= n_wilayah:
 elif c_klaster > max(2, n_wilayah // 2):
     st.warning(
         f"⚠️ **Peringatan Jumlah Klaster:** Nilai $c = {c_klaster}$ cukup besar dibandingkan $n = {n_wilayah}$ wilayah "
-        f"(batas rekomendasi umum $\\lceil\\sqrt{{n/2}}\\rceil = {int(np.ceil(np.sqrt(n_wilayah / 2)))}$). Risiko terbentuk klaster kosong meningkat."
+        f"(batas rekomendasi umum $\\lceil\\sqrt{{n/2}}\\rceil = {int(np.ceil(np.sqrt(n_wilayah / 2)))}$)."
     )
 
 if n_wilayah <= p_variabel:
     st.error(
-        f"❌ **Dimensi Tidak Memenuhi:** Jumlah wilayah ($n = {n_wilayah}$) harus lebih besar dari jumlah variabel ($p = {p_variabel}$) "
-        "agar matriks korelasi untuk uji KMO/VIF dapat diinversikan."
+        f"❌ **Dimensi Tidak Memenuhi:** Jumlah wilayah ($n = {n_wilayah}$) harus lebih besar dari jumlah variabel ($p = {p_variabel}$)."
     )
     parameter_valid = False
 
-# ==============================================================================
-# EKSEKUSI BERTAHAP (STAGED COMPUTATION DENGAN st.status)
-# ==============================================================================
 if tombol_eksekusi and parameter_valid:
     t_mulai_total = time.time()
     is_populasi = jenis_data == "Data Populasi (Sensus)"
     is_hybrid = metode_analisis == "LFGWC-PSO-V (Hibrida Optimasi)"
 
     with st.status("Menjalankan tahapan komputasi klasterisasi spasial...", expanded=True) as status_box:
-        # Tahap 1: Pra-pemrosesan, Z-Score, KMO (jika sampel), & VIF
         st.write("**Tahap 1/4:** Menghitung statistik deskriptif, standardisasi Z-Score, dan uji asumsi...")
         pra = hitung_pra_pemrosesan(df_final, kolom_x, is_populasi=is_populasi)
         X_std = pra["X_std"]
 
-        # Tahap 2: Matriks Spasial & Bobot Ketetanggaan
-        st.write("**Tahap 2/4:** Membangun matriks jarak Euclidean WGS-84 & bobot spasial lokal $W^{(d_{\\text{std}})}$...")
+        st.write("**Tahap 2/4:** Membangun matriks jarak Euclidean WGS-84 & bobot spasial lokal...")
         dist_spasial, d_thr_opt, tabel_dthr = bangun_matriks_spasial(df_final)
         if mode_dthr == "Optimal (Otomatis dari Jarak Tetangga Terdekat)":
             d_thr_dipakai = d_thr_opt
@@ -423,11 +383,10 @@ if tombol_eksekusi and parameter_valid:
             d_thr_label = f"{d_thr_dipakai:.2f} km (Manual)"
         W_dstd = bangun_W_dstd(dist_spasial, d_thr_dipakai)
 
-        # Tahap 3: Optimasi PSO-V (jika metode hibrida)
         t_pso_detik = 0.0
         hasil_pso = None
         if is_hybrid:
-            st.write("**Tahap 3/4:** Menjalankan optimasi global PSO-V untuk mencari pusat klaster awal optimal $V^{(0)}$...")
+            st.write("**Tahap 3/4:** Menjalankan optimasi global PSO-V untuk mencari pusat klaster awal optimal...")
             prog_bar = st.progress(0.0, text="Iterasi PSO-V berjalan...")
             t0_pso = time.time()
 
@@ -453,9 +412,8 @@ if tombol_eksekusi and parameter_valid:
             t_pso_detik = time.time() - t0_pso
             prog_bar.progress(1.0, text=f"PSO-V konvergen pada iterasi ke-{hasil_pso['t_pso']} ({t_pso_detik:.2f} detik).")
         else:
-            st.write("**Tahap 3/4:** Mode LFGWC Mandiri dipilih (melewati tahap optimasi PSO-V)...")
+            st.write("**Tahap 3/4:** Mode LFGWC Mandiri dipilih...")
 
-        # Tahap 4: Klasterisasi Spasial LFGWC & Indeks Validitas
         st.write("**Tahap 4/4:** Menjalankan iterasi LFGWC, menghitung IFV, dan menyusun profil klaster...")
         t0_lfgwc = time.time()
         hasil_lfgwc = jalankan_lfgwc(
@@ -476,11 +434,9 @@ if tombol_eksekusi and parameter_valid:
             X_std, hasil_lfgwc["U"], hasil_lfgwc["V"], m=float(m_fuzz)
         )
 
-        # Susun tabel Centroid (PSO V0 & LFGWC Akhir Z-Score + Skala Asli)
         nama_klaster = [f"Klaster {k}" for k in range(1, int(c_klaster) + 1)]
         V0_z = hasil_lfgwc["V0"]
         V0_asli = V0_z * pra["sigma_vec"].T + pra["mu_vec"].T
-
         V_akhir_z = hasil_lfgwc["V"]
         V_akhir_asli = V_akhir_z * pra["sigma_vec"].T + pra["mu_vec"].T
 
@@ -496,7 +452,6 @@ if tombol_eksekusi and parameter_valid:
         tabel_V_akhir_asli = bulat4(pd.DataFrame(V_akhir_asli, columns=kolom_x))
         tabel_V_akhir_asli.insert(0, "Klaster", nama_klaster)
 
-        # Susun tabel keanggotaan & hasil klaster
         df_anggota = pd.DataFrame(
             {
                 "Provinsi": df_final["Provinsi"],
@@ -540,7 +495,6 @@ if tombol_eksekusi and parameter_valid:
             ]
         )
 
-        # Render visualisasi
         fig_peta = plot_peta_klaster(
             df_final,
             peta_sulawesi,
@@ -570,9 +524,6 @@ if tombol_eksekusi and parameter_valid:
             "is_populasi": is_populasi,
             "c": int(c_klaster),
             "klaster_aktif": klaster_aktif,
-            "beta": float(beta_val),
-            "d_thr_label": d_thr_label,
-            "delta": float(delta_val) if is_hybrid else None,
             "waktu_total": waktu_total,
             "t_pso": hasil_pso["t_pso"] if is_hybrid else 0,
             "t_lfgwc": hasil_lfgwc["t_lfgwc"],
@@ -592,7 +543,6 @@ if tombol_eksekusi and parameter_valid:
         }
         st.session_state["hasil_terakhir"] = paket_hasil
 
-        # Simpan ke riwayat perbandingan multi-skenario
         run_ke = len(st.session_state["riwayat_perbandingan"]) + 1
         st.session_state["riwayat_perbandingan"].append(
             {
@@ -619,9 +569,6 @@ if tombol_eksekusi and parameter_valid:
             expanded=False,
         )
 
-# ==============================================================================
-# TAMPILAN OUTPUT TERSTRUKTUR (6 TAB AKADEMIS)
-# ==============================================================================
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
     [
         "1. Pra-Pemrosesan & Uji Asumsi",
@@ -636,7 +583,7 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
 if st.session_state["hasil_terakhir"] is None:
     with tab1:
         st.info("Data telah tervalidasi. Klik tombol **🚀 Jalankan Analisis Klaster** pada panel kiri untuk melihat seluruh keluaran.")
-        st.dataframe(bulat4(df_final[["Provinsi", "Kab/Kota"] + kolom_x + ["Longitude", "Latitude"]]), use_container_width=True, hide_index=True)
+        st.dataframe(bulat4(df_final[["Provinsi", "Kab/Kota"] + kolom_x + ["Longitude", "Latitude"]]), width="stretch", hide_index=True)
     with tab6:
         st.markdown("### Petunjuk Penggunaan & Glosarium Sistem")
         st.download_button(
@@ -650,17 +597,14 @@ else:
     pra = res["pra"]
     iv = res["indeks_val"]
 
-    # --------------------------------------------------------------------------
-    # TAB 1: PRA-PEMROSESAN, Z-SCORE, UJI KMO (JIKA SAMPEL), & VIF
-    # --------------------------------------------------------------------------
     with tab1:
-        st.subheader("Data Terintegrasi, Statistik Deskriptif, & Uji Asumsi")
-        st.dataframe(pra["tabel_deskriptif"], use_container_width=True, hide_index=True)
+        st.subheader("Statistik Deskriptif Variabel Terpilih (V1..Vp -> X1..Xp)")
+        st.dataframe(pra["tabel_deskriptif"], width="stretch", hide_index=True)
 
         col_uji1, col_uji2 = st.columns(2)
         with col_uji1:
             st.markdown("#### Pemeriksaan Non-Multikolinearitas (VIF)")
-            st.dataframe(pra["tabel_vif"], use_container_width=True, hide_index=True)
+            st.dataframe(pra["tabel_vif"], width="stretch", hide_index=True)
             if pra["vif_terpenuhi"]:
                 st.success("Seluruh variabel memenuhi asumsi non-multikolinearitas (VIF < 10).")
             else:
@@ -669,29 +613,21 @@ else:
         with col_uji2:
             st.markdown("#### Uji Kecukupan Sampel (KMO & Bartlett)")
             if res["is_populasi"]:
-                st.info(
-                    "Mode **Data Populasi (Sensus)** aktif. Uji KMO dilewati karena observasi mencakup seluruh populasi target."
-                )
+                st.info("Mode **Data Populasi (Sensus)** aktif. Uji KMO dilewati.")
             else:
                 kmo = pra["kmo_result"]
                 st.metric("Nilai KMO Keseluruhan", f"{kmo['kmo_overall']:.4f}", delta=kmo["kategori"])
                 st.caption(
-                    f"Bartlett's Test of Sphericity: Chi-Square = {kmo['chi_square']:.4f} "
+                    f"Bartlett's Test: Chi-Square = {kmo['chi_square']:.4f} "
                     f"(df = {kmo['df']}, p-value = {kmo['p_value']:.6f})"
                 )
-                st.dataframe(kmo["tabel_msa"], use_container_width=True, hide_index=True)
+                st.dataframe(kmo["tabel_msa"], width="stretch", hide_index=True)
 
         with st.expander("Lihat Matriks Standardisasi Z-Score & Struktur Ketetanggaan d_thr"):
-            st.markdown("**Hasil Standardisasi Z-Score**")
-            st.dataframe(pra["tabel_zscore"], use_container_width=True, hide_index=True)
-            st.markdown("**Evaluasi Struktur Ketetanggaan pada Berbagai Ambang Jarak (d_thr)**")
-            st.dataframe(res["tabel_dthr"], use_container_width=True, hide_index=True)
+            st.dataframe(pra["tabel_zscore"], width="stretch", hide_index=True)
+            st.dataframe(res["tabel_dthr"], width="stretch", hide_index=True)
 
-    # --------------------------------------------------------------------------
-    # TAB 2: PETA KLASTER, RINGKASAN KARAKTERISTIK (PROFIL CEPAT), & ANGGOTA
-    # --------------------------------------------------------------------------
     with tab2:
-        # Kartu Metrik Utama
         m1, m2, m3, m4 = st.columns(4)
         with m1:
             st.markdown(
@@ -724,7 +660,7 @@ else:
 
         with col_peta:
             st.subheader("Peta Sebaran Klaster Pulau Sulawesi")
-            st.pyplot(res["fig_peta"], use_container_width=True)
+            st.pyplot(res["fig_peta"], width="stretch")
 
         with col_profil:
             st.subheader("Ringkasan Karakteristik Tiap Klaster (Profil Cepat)")
@@ -749,69 +685,44 @@ else:
                 )
 
         st.subheader("Tabel Derajat Keanggotaan Akhir & Penetapan Klaster Wilayah")
-        st.dataframe(res["tabel_anggota"], use_container_width=True, hide_index=True)
+        st.dataframe(res["tabel_anggota"], width="stretch", hide_index=True)
 
-    # --------------------------------------------------------------------------
-    # TAB 3: GRAFIK KONVERGENSI FUNGSI FITNES & TABEL CENTROID (PSO -> LFGWC)
-    # --------------------------------------------------------------------------
     with tab3:
         st.subheader("Grafik Konvergensi Nilai Fungsi Fitnes")
-        st.caption(
-            "Grafik menampilkan perkembangan nilai fungsi fitnes f(z) = 1 / J_LFGWC pada setiap iterasi hingga mencapai titik konvergen."
-        )
-        st.pyplot(res["fig_konv"], use_container_width=True)
+        st.pyplot(res["fig_konv"], width="stretch")
 
         st.markdown("---")
-        st.subheader("1. Pusat Klaster Awal V^(0) (Hasil Optimasi PSO-V)" if res["is_hybrid"] else "1. Pusat Klaster Awal V^(0) (Inisialisasi LFGWC)")
+        st.subheader("1. Pusat Klaster Awal V^(0)" + (" (Hasil Optimasi PSO-V)" if res["is_hybrid"] else " (Inisialisasi LFGWC)"))
         tab_v0_z, tab_v0_asli = st.tabs(["Skala Z-Score", "Skala Asli Variabel"])
         with tab_v0_z:
-            st.dataframe(res["tabel_V0_z"], use_container_width=True, hide_index=True)
+            st.dataframe(res["tabel_V0_z"], width="stretch", hide_index=True)
         with tab_v0_asli:
-            st.dataframe(res["tabel_V0_asli"], use_container_width=True, hide_index=True)
+            st.dataframe(res["tabel_V0_asli"], width="stretch", hide_index=True)
 
         st.subheader("2. Pusat Klaster Akhir V (Hasil Konvergensi LFGWC)")
         tab_vf_z, tab_vf_asli = st.tabs(["Skala Z-Score", "Skala Asli Variabel"])
         with tab_vf_z:
-            st.dataframe(res["tabel_V_akhir_z"], use_container_width=True, hide_index=True)
+            st.dataframe(res["tabel_V_akhir_z"], width="stretch", hide_index=True)
         with tab_vf_asli:
-            st.dataframe(res["tabel_V_akhir_asli"], use_container_width=True, hide_index=True)
+            st.dataframe(res["tabel_V_akhir_asli"], width="stretch", hide_index=True)
 
         st.subheader("3. Rekapitulasi Parameter, Waktu Komputasi, & Seluruh Indeks Validitas")
-        st.dataframe(res["rekap_parameter"], use_container_width=True, hide_index=True)
+        st.dataframe(res["rekap_parameter"], width="stretch", hide_index=True)
 
-    # --------------------------------------------------------------------------
-    # TAB 4: PERBANDINGAN BEBERAPA HASIL UJI (MULTI-SCENARIO)
-    # --------------------------------------------------------------------------
     with tab4:
         st.subheader("Perbandingan Hasil Antar Skenario Eksekusi")
-        st.caption(
-            "Setiap kali Anda mengubah parameter (misalnya jumlah klaster c, bobot beta, d_thr, atau membandingkan LFGWC Saja vs LFGWC-PSO-V) "
-            "dan menekan tombol jalankan, hasilnya otomatis tercatat di tabel perbandingan ini."
-        )
         df_komparasi = bulat4(pd.DataFrame(st.session_state["riwayat_perbandingan"]))
-        st.dataframe(df_komparasi, use_container_width=True, hide_index=True)
+        st.dataframe(df_komparasi, width="stretch", hide_index=True)
 
         if len(df_komparasi) >= 2:
-            st.bar_chart(
-                df_komparasi.set_index("Uji_Ke")["IFV"],
-                use_container_width=True,
-            )
+            st.bar_chart(df_komparasi.set_index("Uji_Ke")["IFV"], width="stretch")
 
         if st.button("🗑️ Bersihkan Riwayat Perbandingan"):
             st.session_state["riwayat_perbandingan"] = []
             st.rerun()
 
-    # --------------------------------------------------------------------------
-    # TAB 5: UNDUHAN PAKET HASIL LENGKAP
-    # --------------------------------------------------------------------------
     with tab5:
-        st.subheader("Unduhan Paket Hasil Penelitian (Excel, CSV, Peta PNG, & Panduan PDF)")
-        st.write(
-            "Seluruh tabel hasil uji, matriks pusat klaster awal & akhir, matriks derajat keanggotaan, "
-            "serta rekap parameter dan indeks validitas telah dikemas dalam satu berkas multi-sheet siap salin ke laporan."
-        )
-
-        # Siapkan paket Excel multi-sheet
+        st.subheader("Unduhan Paket Hasil Penelitian")
         sheets_ekspor = {
             "1_Rekap_Param_Validitas": res["rekap_parameter"],
             "2_Ringkasan_Klaster": res["tabel_ringkasan"],
@@ -832,7 +743,6 @@ else:
 
         excel_bytes = ekspor_paket_excel(sheets_ekspor)
 
-        import io
         buf_png = io.BytesIO()
         res["fig_peta"].savefig(buf_png, format="png", dpi=300, bbox_inches="tight")
 
@@ -846,7 +756,7 @@ else:
                 data=excel_bytes,
                 file_name=f"Paket_Hasil_LFGWC_c{res['c']}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
+                width="stretch",
                 type="primary",
             )
             st.download_button(
@@ -854,14 +764,14 @@ else:
                 data=res["rekap_parameter"].to_csv(index=False).encode("utf-8"),
                 file_name=f"Rekap_Parameter_Validitas_c{res['c']}.csv",
                 mime="text/csv",
-                use_container_width=True,
+                width="stretch",
             )
             st.download_button(
                 "📑 Unduh Tabel Hasil Klaster Wilayah (.csv)",
                 data=res["tabel_anggota"].to_csv(index=False).encode("utf-8"),
                 file_name=f"Hasil_Klaster_Sulawesi_c{res['c']}.csv",
                 mime="text/csv",
-                use_container_width=True,
+                width="stretch",
             )
 
         with col_dl2:
@@ -870,26 +780,23 @@ else:
                 data=buf_png.getvalue(),
                 file_name=f"Peta_Klaster_Sulawesi_c{res['c']}.png",
                 mime="image/png",
-                use_container_width=True,
+                width="stretch",
             )
             st.download_button(
                 "📈 Unduh Grafik Konvergensi Fitnes (PNG 300 DPI)",
                 data=buf_konv_png.getvalue(),
                 file_name=f"Konvergensi_Fitnes_c{res['c']}.png",
                 mime="image/png",
-                use_container_width=True,
+                width="stretch",
             )
             st.download_button(
                 "📘 Unduh PDF Petunjuk Penggunaan & Glosarium",
                 data=buat_pdf_panduan_gui(),
                 file_name="Petunjuk_Penggunaan_GUI_LFGWC_PSOV.pdf",
                 mime="application/pdf",
-                use_container_width=True,
+                width="stretch",
             )
 
-    # --------------------------------------------------------------------------
-    # TAB 6: PANDUAN PENGGUNAAN & GLOSARIUM DI DALAM GUI
-    # --------------------------------------------------------------------------
     with tab6:
         st.subheader("Panduan Penggunaan Aplikasi & Glosarium Akademis")
         st.download_button(
@@ -901,10 +808,10 @@ else:
         )
 
         st.markdown(
-            """
+            r"""
             #### Alur Penggunaan Sistem
-            1. **Pemilihan Sumber Data:** Pilih *Data Default Skripsi*, masukkan tautan Google Spreadsheet publik (*Siapa saja yang memiliki link - Pelihat*), atau unggah berkas `.xlsx`/`.csv` dengan kolom wajib `Provinsi`, `Kab/Kota`, serta minimal 2 variabel numerik.
-            2. **Validasi Pra-Eksekusi:** Sistem memeriksa kecocokan nama wilayah dengan batas administrasi 81 Kabupaten/Kota Pulau Sulawesi, *missing value*, dan varians nol.
+            1. **Pemilihan Sumber Data:** Pilih *Data Default Skripsi*, masukkan tautan Google Spreadsheet publik (*Siapa saja yang memiliki link - Pelihat*), atau unggah berkas `.xlsx`/`.csv` dengan kolom wajib `Provinsi`, `Kab/Kota`, serta variabel berpola `V1` s.d. `Vp` ($j = 1, 2, \dots, p$).
+            2. **Validasi Pra-Eksekusi:** Sistem memeriksa kecocokan nama wilayah dengan batas administrasi 81 Kabupaten/Kota Pulau Sulawesi, *missing value*, dan varians nol pada variabel `V1..Vp`.
             3. **Konfigurasi Parameter:** Tentukan cakupan data (*Populasi* vs *Sampel*), pilih metode (*LFGWC-PSO-V* atau *LFGWC Saja*), atur parameter pada formulir, lalu klik **Jalankan Analisis Klaster**.
             4. **Evaluasi & Komparasi:** Tinjau peta tematik, ringkasan karakteristik tiap klaster, grafik konvergensi fungsi fitnes $f(z)$, matriks pusat awal $V^{(0)}$ dan akhir $V$, serta bandingkan beberapa skenario uji pada tab **Perbandingan Hasil Uji**.
 
@@ -915,12 +822,12 @@ else:
             | **LFGWC** | *Local Fuzzy Geographically Weighted Clustering*; metode klasterisasi fuzzy yang memasukkan pembobotan spasial lokal berdasarkan ketetanggaan jarak. |
             | **PSO-V** | *Particle Swarm Optimization* pada ruang pusat klaster $V$; algoritma metaheuristik untuk mencari posisi centroid awal optimal $V^{(0)}$ sebelum iterasi LFGWC. |
             | **$m$ (Fuzzifier)** | Eksponen pembobot derajat keanggotaan fuzzy ($m > 1$, standar $m = 2$). |
-            | **$\\beta$ & $\\alpha$** | Bobot pengaruh spasial ($0 \\le \\beta \\le 1$) dan bobot non-spasial ($\\alpha = 1 - \\beta$). |
-            | **$d_{\\text{thr}}$** | Ambang batas jarak lokal (km) penentu ketetanggaan antarwilayah. Nilai **Optimal** dihitung dari jarak terjauh antar-tetangga terdekat pertama ($\max_i \min_{j \\neq i} d_{ij}$). |
-            | **$N_{\\text{pop}}$ & $\\delta$** | Ukuran populasi partikel PSO dan koefisien pengali batas kecepatan maksimum partikel ($\\gamma_{\\max}$). |
-            | **Fungsi Fitnes $f(z)$** | Kebalikan dari fungsi objektif LFGWC ($f(z) = 1 / J_{\\text{LFGWC}}$); grafik naik menandakan peningkatan kualitas solusi. |
-            | **IFV** | *Index of Fuzzy Validity*; kriteria validitas utama yang menggabungkan separasi maksimum antar-centroid ($SD_{\\max}$) dan kerapatan intra-klaster ($\\sigma_D$). Nilai IFV terbesar menunjukkan jumlah klaster optimal. |
+            | **$\beta$ & $\alpha$** | Bobot pengaruh spasial ($0 \le \beta \le 1$) dan bobot non-spasial ($\alpha = 1 - \beta$). |
+            | **$d_{\text{thr}}$** | Ambang batas jarak lokal (km) penentu ketetanggaan antarwilayah. Nilai **Optimal** dihitung dari jarak terjauh antar-tetangga terdekat pertama ($\max_i \min_{j \neq i} d_{ij}$). |
+            | **$N_{\text{pop}}$ & $\delta$** | Ukuran populasi partikel PSO dan koefisien pengali batas kecepatan maksimum partikel ($\gamma_{\max}$). |
+            | **Fungsi Fitnes $f(z)$** | Kebalikan dari fungsi objektif LFGWC ($f(z) = 1 / J_{\text{LFGWC}}$); grafik naik menandakan peningkatan kualitas solusi. |
+            | **IFV** | *Index of Fuzzy Validity*; kriteria validitas utama yang menggabungkan separasi maksimum antar-centroid ($SD_{\max}$) dan kerapatan intra-klaster ($\sigma_D$). Nilai IFV terbesar menunjukkan jumlah klaster optimal. |
             | **PC, MPC, PE, XB** | *Partition Coefficient*, *Modified PC*, *Partition Entropy*, dan *Xie-Beni Index* sebagai metrik pembanding kekompakan dan pemisahan klaster. |
-            | **Uji KMO & VIF** | *Kaiser-Meyer-Olkin* menguji kecukupan sampel ($\\ge 0{,}50$ layak); *Variance Inflation Factor* mendeteksi multikolinearitas ($\\text{VIF} < 10$ terpenuhi). |
+            | **Uji KMO & VIF** | *Kaiser-Meyer-Olkin* menguji kecukupan sampel ($\ge 0{,}50$ layak); *Variance Inflation Factor* mendeteksi multikolinearitas ($\text{VIF} < 10$ terpenuhi). |
             """
         )
