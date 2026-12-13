@@ -555,13 +555,16 @@ def validasi_dan_integrasi_data(
         if prov_mapped == "DAERAH ISTIMEWA YOGYAKARTA":
             prov_tampil = "Daerah Istimewa Yogyakarta"
 
-        # 2. Penyeragaman Kab/Kota otomatis (tanpa fuzzy overwrite agar nama kabupaten valid tidak tertimpa)
+       # 2. Penyeragaman Kab/Kota otomatis (tanpa mengubah awalan 'Kepulauan')
         kab_bersih = re.sub(r"^(Kab\.?|Kabupaten)\s+", "", kab_asli, flags=re.IGNORECASE).strip()
-        kab_bersih = re.sub(r"^Kepulauan\s+", "Kep. ", kab_bersih, flags=re.IGNORECASE).strip()
         kab_bersih = re.sub(r"\s+", " ", kab_bersih)
 
         kab_mapped = next(
-            (v for k, v in gabungan_mapping_kab.items() if k.lower() == kab_bersih.lower() or k.lower() == kab_asli.lower()),
+            (
+                v
+                for k, v in gabungan_mapping_kab.items()
+                if k.lower() == kab_bersih.lower() or k.lower() == kab_asli.lower()
+            ),
             kab_bersih,
         )
 
