@@ -138,10 +138,10 @@ st.markdown(
     """
     <div class="header-banner">
         <div style="font-size:0.8rem; font-weight:600; color:#1B365D; text-transform:uppercase; letter-spacing:0.05em;">
-            Sistem Komputasi Statistik Spasial • Sulawesi &amp; Seluruh Indonesia
+            Sistem Komputasi Statistik Spasial • Sulawesi & Seluruh Indonesia
         </div>
         <h1 style="margin:0.2rem 0 0.35rem 0; font-size:1.75rem;">
-            Analisis Klaster Spasial LFGWC &amp; LFGWC-PSO-V
+            Analisis Klaster Spasial LFGWC & LFGWC-PSO-V
         </h1>
         <div style="font-size:0.92rem; color:#475569;">
             <i>Local Fuzzy Geographically Weighted Clustering</i> dengan Optimasi Pusat Klaster <i>Particle Swarm Optimization</i> (PSO-V)
