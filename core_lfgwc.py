@@ -126,7 +126,6 @@ MAPPING_KAB_DEFAULT = {
     "Bitung": "Kota Bitung",
     "Tomohon": "Kota Tomohon",
     "Kotamobagu": "Kota Kotamobagu",
-    "Gorontalo": "Kota Gorontalo",
 }
 
 DEFAULT_SHEET_ID = "1Y6fuxmx3ev_sD16y0nJhIyzQpWlGhfZAaQzF0V1j1uw"
@@ -135,13 +134,13 @@ DEFAULT_GDB_ID = "1Swu_qcJl_i8CtltIv6a-f3sQqbF2ze7S"
 
 # Palet warna template utama (7 warna kontras tinggi & ramah buta warna)
 PALET_DASAR_7 = [
-    "#08306B",  # Biru Tua Akademis
-    "#FDAE61",  # Oranye Lembut
-    "#762A83",  # Ungu Tua
-    "#41AB5D",  # Hijau Zamrud
-    "#D73027",  # Merah Bata
-    "#E6AB02",  # Emas / Mustard
-    "#2171B5",  # Biru Cerah
+    "#08306B",
+    "#FDAE61",
+    "#762A83",
+    "#41AB5D",
+    "#D73027",
+    "#E6AB02",
+    "#2171B5",
 ]
 
 
@@ -552,7 +551,7 @@ def validasi_dan_integrasi_data(
         if prov_mapped == "DAERAH ISTIMEWA YOGYAKARTA":
             prov_tampil = "Daerah Istimewa Yogyakarta"
 
-        # 2. Penyeragaman Kab/Kota otomatis
+        # 2. Penyeragaman Kab/Kota otomatis (tanpa fuzzy overwrite agar nama kabupaten valid tidak tertimpa)
         kab_bersih = re.sub(r"^(Kab\.?|Kabupaten)\s+", "", kab_asli, flags=re.IGNORECASE).strip()
         kab_bersih = re.sub(r"^Kepulauan\s+", "Kep. ", kab_bersih, flags=re.IGNORECASE).strip()
         kab_bersih = re.sub(r"\s+", " ", kab_bersih)
@@ -562,7 +561,6 @@ def validasi_dan_integrasi_data(
             kab_bersih,
         )
 
-        # Jika belum persis sama dengan peta referensi pada provinsi tersebut, coba fuzzy match tingkat tinggi (>= 0.82)
         sub_peta_prov = df_spasial[df_spasial["Provinsi_Peta"].str.upper() == prov_mapped]
         daftar_kab_ref = (
             sub_peta_prov["Kabupaten_Kota"].tolist()
@@ -573,10 +571,6 @@ def validasi_dan_integrasi_data(
 
         if kab_mapped.upper() in ref_upper_map:
             kab_mapped = ref_upper_map[kab_mapped.upper()]
-        else:
-            kandidat_k = difflib.get_close_matches(kab_mapped, daftar_kab_ref, n=1, cutoff=0.82)
-            if kandidat_k:
-                kab_mapped = kandidat_k[0]
 
         if (prov_tampil.upper() != prov_asli.upper()) or (kab_mapped != kab_asli):
             log_seragam.append(
