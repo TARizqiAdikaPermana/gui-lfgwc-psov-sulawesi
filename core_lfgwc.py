@@ -1089,24 +1089,29 @@ def buat_pdf_panduan_gui() -> bytes:
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
 
+    w_efektif = pdf.w - pdf.l_margin - pdf.r_margin
+
+    pdf.set_x(pdf.l_margin)
     pdf.set_font("Times", "B", 15)
     pdf.set_text_color(15, 41, 74)
-    pdf.multi_cell(0, 8, "PETUNJUK PENGGUNAAN & GLOSARIUM SISTEM", align="C")
+    pdf.multi_cell(w_efektif, 8, "PETUNJUK PENGGUNAAN & GLOSARIUM SISTEM", align="C")
+
+    pdf.set_x(pdf.l_margin)
     pdf.set_font("Times", "B", 12)
-    pdf.multi_cell(0, 7, "Analisis Klaster Spasial LFGWC dan LFGWC-PSO-V", align="C")
+    pdf.multi_cell(w_efektif, 7, "Analisis Klaster Spasial LFGWC dan LFGWC-PSO-V", align="C")
     pdf.ln(4)
 
     def tambah_subjudul(teks):
         pdf.set_x(pdf.l_margin)
         pdf.set_font("Times", "B", 11)
         pdf.set_text_color(27, 54, 93)
-        pdf.multi_cell(0, 6.5, teks)
+        pdf.multi_cell(w_efektif, 6.5, teks)
         pdf.set_text_color(30, 41, 59)
         pdf.set_font("Times", "", 10.5)
 
     def tambah_paragraf(teks):
         pdf.set_x(pdf.l_margin)
-        pdf.multi_cell(0, 5.5, teks)
+        pdf.multi_cell(w_efektif, 5.5, teks)
         pdf.ln(2)
 
     tambah_subjudul("1. Cakupan Wilayah dan Ketentuan Input Data")
@@ -1146,10 +1151,10 @@ def buat_pdf_panduan_gui() -> bytes:
     for istilah, arti in glosarium:
         pdf.set_x(pdf.l_margin)
         pdf.set_font("Times", "B", 10)
-        pdf.multi_cell(0, 5.2, f"- {istilah}:")
+        pdf.multi_cell(w_efektif, 5.2, f"- {istilah}:")
         pdf.set_x(pdf.l_margin + 4)
         pdf.set_font("Times", "", 10)
-        pdf.multi_cell(0, 5.2, arti)
+        pdf.multi_cell(w_efektif - 4, 5.2, arti)
         pdf.ln(1.5)
 
     return bytes(pdf.output())
