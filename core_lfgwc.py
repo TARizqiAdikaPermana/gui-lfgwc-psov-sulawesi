@@ -1,11 +1,12 @@
+import difflib
 import io
 import os
 import re
-import difflib
 from urllib.parse import quote
 
 import gdown
 import geopandas as gpd
+import matplotlib.colors as mcolors
 import matplotlib.patches as mpatches
 import matplotlib.pyplot as plt
 import numpy as np
@@ -15,16 +16,64 @@ from scipy.spatial.distance import cdist
 from scipy.stats import chi2
 
 # ==============================================================================
-# KONSTANTA & PALET WARNA AKADEMIS (COLORBLIND-SAFE)
+# KONSTANTA WILAYAH INDONESIA & PALET WARNA DINAMIS
 # ==============================================================================
-PROVINSI_SULAWESI = [
-    "SULAWESI UTARA",
-    "SULAWESI TENGAH",
-    "SULAWESI SELATAN",
-    "SULAWESI TENGGARA",
-    "GORONTALO",
-    "SULAWESI BARAT",
-]
+PULAU_PROVINSI_INDONESIA = {
+    "Sumatera": [
+        "ACEH",
+        "SUMATERA UTARA",
+        "SUMATERA BARAT",
+        "RIAU",
+        "JAMBI",
+        "SUMATERA SELATAN",
+        "BENGKULU",
+        "LAMPUNG",
+        "KEPULAUAN BANGKA BELITUNG",
+        "KEPULAUAN RIAU",
+    ],
+    "Jawa": [
+        "DKI JAKARTA",
+        "JAWA BARAT",
+        "JAWA TENGAH",
+        "DAERAH ISTIMEWA YOGYAKARTA",
+        "JAWA TIMUR",
+        "BANTEN",
+    ],
+    "Bali & Nusa Tenggara": [
+        "BALI",
+        "NUSA TENGGARA BARAT",
+        "NUSA TENGGARA TIMUR",
+    ],
+    "Kalimantan": [
+        "KALIMANTAN BARAT",
+        "KALIMANTAN TENGAH",
+        "KALIMANTAN SELATAN",
+        "KALIMANTAN TIMUR",
+        "KALIMANTAN UTARA",
+    ],
+    "Sulawesi": [
+        "SULAWESI UTARA",
+        "SULAWESI TENGAH",
+        "SULAWESI SELATAN",
+        "SULAWESI TENGGARA",
+        "GORONTALO",
+        "SULAWESI BARAT",
+    ],
+    "Maluku": [
+        "MALUKU",
+        "MALUKU UTARA",
+    ],
+    "Papua": [
+        "PAPUA",
+        "PAPUA BARAT",
+        "PAPUA SELATAN",
+        "PAPUA TENGAH",
+        "PAPUA PEGUNUNGAN",
+        "PAPUA BARAT DAYA",
+    ],
+}
+
+PROVINSI_SULAWESI = PULAU_PROVINSI_INDONESIA["Sulawesi"]
 
 MAPPING_KAB_DEFAULT = {
     "Kepulauan Siau Tagulandang Biaro": "Kep. Siau Tagulandang Biaro",
@@ -32,51 +81,148 @@ MAPPING_KAB_DEFAULT = {
     "Palu": "Kota Palu",
     "Tojo Una-Una": "Tojo Una Una",
     "Tolitoli": "Toli-Toli",
+    "Kepulauan Sitaro": "Kep. Siau Tagulandang Biaro",
+    "Bau-Bau": "Kota Bau Bau",
 }
 
 DEFAULT_SHEET_ID = "1Y6fuxmx3ev_sD16y0nJhIyzQpWlGhfZAaQzF0V1j1uw"
 DEFAULT_SHEET_NAME = "Sulawesi"
 DEFAULT_GDB_ID = "1Swu_qcJl_i8CtltIv6a-f3sQqbF2ze7S"
 
-PALET_KLASTER = [
+PALET_DASAR_7 = [
     "#08306B",
     "#FDAE61",
     "#762A83",
     "#41AB5D",
     "#D73027",
-    "#FEE08B",
+    "#E6AB02",
     "#2171B5",
-    "#1B7837",
-    "#E08214",
-    "#542788",
-    "#6BAED6",
-    "#A63603",
 ]
 
 
+def dapatkan_palet_klaster(jumlah_klaster: int) -> list[str]:
+    """Menghasilkan daftar warna unik; jika > 7 klaster, otomatis memperluas palet."""
+    k_req = max(1, int(jumlah_klaster))
+    if k_req <= len(PALET_DASAR_7):
+        return PALET_DASAR_7[:k_req]
+
+    warna_list = list(PALET_DASAR_7)
+    cmap_tab20 = plt.get_cmap("tab20")
+    for idx in range(cmap_tab20.N):
+        hex_c = mcolors.to_hex(cmap_tab20(idx)).upper()
+        if hex_c not in warna_list:
+            warna_list.append(hex_c)
+        if len(warna_list) >= k_req:
+            return warna_list[:k_req]
+
+    sisa = k_req - len(warna_list)
+    hues = np.linspace(0.0, 0.92, sisa, endpoint=False)
+    for h in hues:
+        rgb = mcolors.hsv_to_rgb((float(h), 0.72, 0.82))
+        warna_list.append(mcolors.to_hex(rgb).upper())
+    return warna_list[:k_req]
+
+
 # ==============================================================================
-# 1. FUNGSI UTILITAS PEMFORMATAN & PARSING ANGKA
+# 1. FUNGSI UTILITAS PEMBACAAN DATA FLEKSIBEL (TANPA UBAH DATASET ASLI)
 # ==============================================================================
 def ke_float(val):
-    """Mengubah teks angka format Indonesia ('1.234,56') atau standar menjadi float."""
+    """
+    Mengonversi nilai string/numerik secara fleksibel tanpa merusak dataset asli.
+    Mendukung pemisah desimal titik/koma maupun pemisah ribuan titik/koma.
+    """
+    if val is None or (isinstance(val, float) and np.isnan(val)):
+        return np.nan
     if pd.isna(val):
         return np.nan
     if isinstance(val, (int, float, np.number)):
         return float(val)
+
     teks = str(val).strip()
-    if teks == "" or teks.lower() in {"nan", "null", "none", "-", "n/a"}:
+    if teks == "" or teks.lower() in {"nan", "null", "none", "-", "n/a", "na", "#n/a", "inf", "-inf"}:
         return np.nan
-    if "," in teks and "." in teks:
+
+    # Bersihkan spasi dan simbol mata uang/persen jika ada
+    teks = re.sub(r"[^\d.,+\-eE]", "", teks)
+    if teks in {"", ".", ",", "-", "+"}:
+        return np.nan
+
+    # Jika ada notasi ilmiah murni
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?[eE][+-]?\d+", teks):
+        try:
+            return float(teks)
+        except ValueError:
+            return np.nan
+
+    ada_koma = "," in teks
+    ada_titik = "." in teks
+
+    if ada_koma and ada_titik:
+        # Pemisah yang muncul paling akhir dianggap desimal; lainnya ribuan
         if teks.rfind(",") > teks.rfind("."):
-            teks = teks.replace(".", "").replace(",", ".")
+            teks_norm = teks.replace(".", "").replace(",", ".")
         else:
-            teks = teks.replace(",", "")
-    elif "," in teks:
-        teks = teks.replace(",", ".")
+            teks_norm = teks.replace(",", "")
+    elif ada_koma:
+        bagian = teks.split(",")
+        if len(bagian) == 2 and len(bagian[1]) == 3 and bagian[1].isdigit() and len(bagian[0].lstrip("+-")) >= 1:
+            # Kemungkinan pemisah ribuan koma (misal: 26,890 atau 1,247)
+            teks_norm = teks.replace(",", "")
+        elif len(bagian) > 2 and all(len(b) == 3 for b in bagian[1:]):
+            teks_norm = teks.replace(",", "")
+        else:
+            teks_norm = teks.replace(",", ".")
+    elif ada_titik:
+        bagian = teks.split(".")
+        if len(bagian) > 2 and all(len(b) == 3 for b in bagian[1:]):
+            # Pemisah ribuan titik berulang (misal: 1.247.912)
+            teks_norm = teks.replace(".", "")
+        elif len(bagian) == 2 and len(bagian[1]) == 3 and bagian[1].isdigit():
+            # Jika tepat 3 digit di belakang titik pada angka besar (>= 1000), sering kali pemisah ribuan
+            try:
+                angka_tanpa_titik = float(teks.replace(".", ""))
+                angka_dengan_titik = float(teks)
+                teks_norm = teks.replace(".", "") if angka_tanpa_titik >= 1000 and angka_dengan_titik < 10 else teks
+            except ValueError:
+                teks_norm = teks
+        else:
+            teks_norm = teks
+    else:
+        teks_norm = teks
+
     try:
-        return float(teks)
+        return float(teks_norm)
     except ValueError:
         return np.nan
+
+
+def baca_tabel_fleksibel(sumber, nama_sheet: str = "Sulawesi", tipe_file: str | None = None) -> pd.DataFrame:
+    """
+    Membaca CSV/URL/Excel sebagai string mentah (dtype=str) agar Google Sheets gviz
+    atau Excel tidak mengosongkan sel campuran teks/angka, lalu membuang baris/kolom kosong total.
+    """
+    if isinstance(sumber, str):
+        df = pd.read_csv(sumber, dtype=str, keep_default_na=False)
+    else:
+        nama_file = (tipe_file or getattr(sumber, "name", "")).lower()
+        if nama_file.endswith(".csv"):
+            df = pd.read_csv(sumber, dtype=str, keep_default_na=False)
+        else:
+            excel_file = pd.ExcelFile(sumber)
+            sheet_pilih = nama_sheet if (nama_sheet and nama_sheet in excel_file.sheet_names) else excel_file.sheet_names[0]
+            df = pd.read_excel(excel_file, sheet_name=sheet_pilih, dtype=str)
+
+    # Bersihkan string kosong pada seluruh sel
+    df = df.apply(lambda col: col.map(lambda v: "" if pd.isna(v) else str(v).strip()))
+    # Buang baris yang seluruh kolomnya kosong
+    df = df[df.apply(lambda r: any(val != "" for val in r), axis=1)].copy()
+    # Buang kolom yang namanya kosong dan seluruh isinya kosong
+    kol_valid = [
+        c for c in df.columns
+        if not (str(c).strip() == "" and (df[c] == "").all())
+    ]
+    df = df[kol_valid].reset_index(drop=True)
+    return df
 
 
 def bulat4(df: pd.DataFrame) -> pd.DataFrame:
@@ -88,7 +234,7 @@ def bulat4(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def ekstrak_url_gsheet(url_atau_id: str, nama_sheet_default: str = "Sulawesi") -> str:
-    """Mengonversi URL Google Spreadsheet publik (viewer) menjadi tautan ekspor CSV."""
+    """Mengonversi URL Google Spreadsheet publik menjadi tautan ekspor CSV."""
     teks = url_atau_id.strip()
     match_id = re.search(r"/spreadsheets/d/([a-zA-Z0-9-_]+)", teks)
     sheet_id = match_id.group(1) if match_id else teks
@@ -101,71 +247,127 @@ def ekstrak_url_gsheet(url_atau_id: str, nama_sheet_default: str = "Sulawesi") -
 
 
 # ==============================================================================
-# 2. PERSIAPAN DATA SPASIAL BIG (PULAU SULAWESI - 81 KAB/KOTA)
+# 2. PEMBERSIHAN DATA SPASIAL BIG (SELURUH INDONESIA & SULAWESI)
 # ==============================================================================
-def muat_data_spasial_sulawesi(
-    path_geojson_lokal: str = "data/sulawesi_81_clean.geojson",
+def bersihkan_geodatabase_indonesia(
+    peta_gdb: gpd.GeoDataFrame,
+    daftar_provinsi: list[str] | None = None,
+) -> gpd.GeoDataFrame:
+    """
+    Membersihkan batas administrasi Kabupaten/Kota BIG untuk seluruh Indonesia
+    (atau subset provinsi tertentu jika diberikan).
+    """
+    gdf = peta_gdb.copy()
+    gdf.geometry = gdf.geometry.force_2d()
+
+    if "WADMPR" in gdf.columns:
+        gdf["WADMPR"] = gdf["WADMPR"].astype(str).str.strip().str.upper()
+        if daftar_provinsi:
+            prov_set = {p.strip().upper() for p in daftar_provinsi}
+            gdf = gdf[gdf["WADMPR"].isin(prov_set)].copy()
+        else:
+            gdf = gdf[gdf["WADMPR"] != ""].copy()
+
+    gdf = gdf.reset_index(drop=True)
+    mask_kosong = gdf["WADMKK"].isna() | (gdf["WADMKK"].astype(str).str.strip() == "")
+    gdf_bernama = gdf[~mask_kosong].copy()
+    gdf_bernama["WADMKK"] = gdf_bernama["WADMKK"].astype(str).str.strip()
+
+    peta_bersih = gdf_bernama.dissolve(by=["WADMKK", "WADMPR"], as_index=False)
+    if "LUASWH" in gdf_bernama.columns:
+        luas_agg = (
+            gdf_bernama.groupby(["WADMKK", "WADMPR"], as_index=False)["LUASWH"]
+            .apply(lambda s: np.nansum(s.apply(ke_float)))
+        )
+        if "LUASWH" in peta_bersih.columns:
+            peta_bersih = peta_bersih.drop(columns=["LUASWH"])
+        peta_bersih = peta_bersih.merge(luas_agg, on=["WADMKK", "WADMPR"], how="left")
+    else:
+        peta_bersih["LUASWH"] = peta_bersih.to_crs(epsg=6933).geometry.area / 1e6
+
+    peta_bersih["Luas_Geometri_km2"] = peta_bersih.to_crs(epsg=6933).geometry.area / 1e6
+    peta_bersih["Selisih_km2"] = np.abs(peta_bersih["LUASWH"] - peta_bersih["Luas_Geometri_km2"])
+    peta_bersih["Selisih_%"] = np.where(
+        peta_bersih["Luas_Geometri_km2"] > 0,
+        (peta_bersih["Selisih_km2"] / peta_bersih["Luas_Geometri_km2"]) * 100.0,
+        0.0,
+    )
+    peta_bersih["ID_Poligon"] = np.arange(1, len(peta_bersih) + 1)
+
+    titik_rep = peta_bersih.geometry.representative_point()
+    peta_bersih["Longitude"] = titik_rep.x
+    peta_bersih["Latitude"] = titik_rep.y
+
+    return peta_bersih
+
+
+def muat_data_spasial_indonesia(
+    path_geojson_indonesia: str = "data/indonesia_kabkota_clean.geojson",
+    path_geojson_sulawesi: str = "data/sulawesi_81_clean.geojson",
     gdb_drive_id: str = DEFAULT_GDB_ID,
 ) -> tuple[gpd.GeoDataFrame, dict]:
     """
-    Memuat peta bersih 81 Kabupaten/Kota di Pulau Sulawesi.
-    Prioritas 1: File GeoJSON lokal di repositori (instan).
-    Prioritas 2: Unduh otomatis dari Google Drive BIG & pembersihan geometri.
+    Memuat batas Kabupaten/Kota bersih untuk seluruh Indonesia.
+    Jika file GeoJSON Indonesia belum ada, memproses dari GeoJSON Sulawesi atau mengunduh GDB BIG.
     """
-    if os.path.exists(path_geojson_lokal):
-        peta_final = gpd.read_file(path_geojson_lokal)
-        info_spasial = {
-            "sumber": "Cache GeoJSON Lokal Repositori",
-            "total_wilayah": len(peta_final),
-            "jumlah_provinsi": peta_final["WADMPR"].nunique(),
+    if os.path.exists(path_geojson_indonesia):
+        peta_indo = gpd.read_file(path_geojson_indonesia)
+        if "ID_Poligon" not in peta_indo.columns:
+            peta_indo["ID_Poligon"] = np.arange(1, len(peta_indo) + 1)
+        if "Longitude" not in peta_indo.columns or "Latitude" not in peta_indo.columns:
+            titik = peta_indo.geometry.representative_point()
+            peta_indo["Longitude"] = titik.x
+            peta_indo["Latitude"] = titik.y
+        return peta_indo, {
+            "sumber": "Cache GeoJSON Nasional Indonesia",
+            "total_wilayah": len(peta_indo),
+            "jumlah_provinsi": peta_indo["WADMPR"].nunique(),
         }
-        return peta_final, info_spasial
 
     os.makedirs("data", exist_ok=True)
     path_zip = os.path.join("data", "BATASWILAYAH_KABKOTA.gdb.zip")
-    if not os.path.exists(path_zip):
-        gdown.download(id=gdb_drive_id, output=path_zip, quiet=True)
+    if os.path.exists(path_zip):
+        peta_gdb = gpd.read_file(f"/vsizip/{path_zip}", layer="BATAS_KABKOTA_AR")
+        peta_indo = bersihkan_geodatabase_indonesia(peta_gdb, daftar_provinsi=None)
+        del peta_gdb
+        try:
+            peta_indo.to_file(path_geojson_indonesia, driver="GeoJSON")
+        except Exception:
+            pass
+        return peta_indo, {
+            "sumber": "Database Spasial BIG (.gdb.zip) Seluruh Indonesia",
+            "total_wilayah": len(peta_indo),
+            "jumlah_provinsi": peta_indo["WADMPR"].nunique(),
+        }
 
+    if os.path.exists(path_geojson_sulawesi):
+        peta_sul = gpd.read_file(path_geojson_sulawesi)
+        if "ID_Poligon" not in peta_sul.columns:
+            peta_sul["ID_Poligon"] = np.arange(1, len(peta_sul) + 1)
+        if "Longitude" not in peta_sul.columns or "Latitude" not in peta_sul.columns:
+            titik = peta_sul.geometry.representative_point()
+            peta_sul["Longitude"] = titik.x
+            peta_sul["Latitude"] = titik.y
+        return peta_sul, {
+            "sumber": "Cache GeoJSON Sulawesi (81 Kab/Kota)",
+            "total_wilayah": len(peta_sul),
+            "jumlah_provinsi": peta_sul["WADMPR"].nunique(),
+        }
+
+    gdown.download(id=gdb_drive_id, output=path_zip, quiet=True)
     peta_gdb = gpd.read_file(f"/vsizip/{path_zip}", layer="BATAS_KABKOTA_AR")
-    peta_gdb.geometry = peta_gdb.geometry.force_2d()
-
-    peta_raw = (
-        peta_gdb[peta_gdb["WADMPR"].str.strip().str.upper().isin(PROVINSI_SULAWESI)]
-        .copy()
-        .reset_index(drop=True)
-    )
+    peta_indo = bersihkan_geodatabase_indonesia(peta_gdb, daftar_provinsi=None)
     del peta_gdb
-
-    peta_raw["Luas_Geometri_km2"] = peta_raw.to_crs(epsg=6933).geometry.area / 1e6
-    mask_kosong = peta_raw["WADMKK"].isna() | (peta_raw["WADMKK"].astype(str).str.strip() == "")
-    peta_bernama = peta_raw[~mask_kosong].copy()
-
-    peta_final = peta_bernama.dissolve(by=["WADMKK", "WADMPR"], as_index=False)
-    luas_agg = peta_bernama.groupby(["WADMKK", "WADMPR"], as_index=False)["LUASWH"].sum()
-    peta_final = peta_final.drop(columns=["LUASWH"]).merge(
-        luas_agg, on=["WADMKK", "WADMPR"], how="left"
-    )
-
-    peta_final["Luas_Geometri_km2"] = peta_final.to_crs(epsg=6933).geometry.area / 1e6
-    peta_final["Selisih_km2"] = np.abs(peta_final["LUASWH"] - peta_final["Luas_Geometri_km2"])
-    peta_final["Selisih_%"] = (peta_final["Selisih_km2"] / peta_final["Luas_Geometri_km2"]) * 100.0
-    peta_final["ID_Poligon"] = np.arange(1, len(peta_final) + 1)
-
-    titik_rep = peta_final.geometry.representative_point()
-    peta_final["Longitude"] = titik_rep.x
-    peta_final["Latitude"] = titik_rep.y
-
     try:
-        peta_final.to_file(path_geojson_lokal, driver="GeoJSON")
+        peta_indo.to_file(path_geojson_indonesia, driver="GeoJSON")
     except Exception:
         pass
 
-    info_spasial = {
-        "sumber": "Database Spasial BIG (Google Drive)",
-        "total_wilayah": len(peta_final),
-        "jumlah_provinsi": peta_final["WADMPR"].nunique(),
+    return peta_indo, {
+        "sumber": "Database Spasial BIG (Unduhan Otomatis)",
+        "total_wilayah": len(peta_indo),
+        "jumlah_provinsi": peta_indo["WADMPR"].nunique(),
     }
-    return peta_final, info_spasial
 
 
 # ==============================================================================
@@ -173,13 +375,14 @@ def muat_data_spasial_sulawesi(
 # ==============================================================================
 def validasi_dan_integrasi_data(
     df_raw: pd.DataFrame,
-    peta_final: gpd.GeoDataFrame,
+    peta_referensi: gpd.GeoDataFrame,
     koreksi_manual: dict | None = None,
+    batasi_sulawesi: bool = False,
 ) -> dict:
     """
-    Memvalidasi format tabel, mengakses khusus kolom variabel V1 s.d. Vp
-    (j = 1, 2, ..., p; dipetakan ke X1..Xp), memeriksa kecocokan nama Kab/Kota
-    Sulawesi, missing values, dan varians nol sebelum analisis dijalankan.
+    Memvalidasi format tabel dan mengintegrasikan hanya kolom wajib ('Provinsi', 'Kab/Kota')
+    serta variabel berpola V1 s.d. Vp (j = 1, 2, ..., p; dipetakan ke X1..Xp).
+    Kolom tambahan di luar itu diizinkan tetapi tidak diakses.
     """
     hasil_val = {
         "valid": True,
@@ -194,12 +397,17 @@ def validasi_dan_integrasi_data(
         "var_nol": [],
     }
 
+    if df_raw is None or df_raw.empty:
+        hasil_val["valid"] = False
+        hasil_val["errors"].append("Data input kosong.")
+        return hasil_val
+
     df = df_raw.copy()
     df.columns = [str(c).strip() for c in df.columns]
 
     kol_prov = next((c for c in df.columns if c.lower() in {"provinsi", "wadmpr"}), None)
     kol_kab = next(
-        (c for c in df.columns if c.lower() in {"kab/kota", "kabupaten/kota", "kabupaten_kota", "wadmkk"}),
+        (c for c in df.columns if c.lower() in {"kab/kota", "kabupaten/kota", "kabupaten_kota", "kabupaten kota", "wadmkk"}),
         None,
     )
 
@@ -210,24 +418,18 @@ def validasi_dan_integrasi_data(
         )
         return hasil_val
 
-    df = df.rename(columns={kol_prov: "Provinsi", kol_kab: "Kab/Kota"})
-    df["Provinsi"] = df["Provinsi"].astype(str).str.strip()
-    df["Kab/Kota"] = df["Kab/Kota"].astype(str).str.strip()
-
-    # Cari kolom berpola V1, V2, ..., Vp secara berurutan (j = 1, 2, ..., p)
+    # Cari kolom variabel berpola V1, V2, ..., Vp secara berurutan (j = 1, 2, ..., p)
     pola_v = []
     for col in df.columns:
         cocok = re.fullmatch(r"[Vv]\s*([1-9][0-9]*)", col.strip())
         if cocok:
-            idx_v = int(cocok.group(1))
-            pola_v.append((idx_v, col))
+            pola_v.append((int(cocok.group(1)), col))
 
     if pola_v:
         pola_v.sort(key=lambda item: item[0])
         kolom_v_terurut = [col for _, col in pola_v]
         kolom_x_target = [f"X{idx_v}" for idx_v, _ in pola_v]
     else:
-        # Fallback jika pengguna memberi nama kolom langsung X1, X2, ..., Xp
         pola_x = []
         for col in df.columns:
             cocok = re.fullmatch(r"[Xx]\s*([1-9][0-9]*)", col.strip())
@@ -244,23 +446,32 @@ def validasi_dan_integrasi_data(
         )
         return hasil_val
 
-    # Salin & konversi hanya kolom V1..Vp ke X1..Xp (mengabaikan kolom non-V1..Vp lainnya)
+    # Ambil HANYA kolom identitas wajib dan variabel V1..Vp (mengabaikan kolom ekstra lain)
+    df_kerja = pd.DataFrame(
+        {
+            "Provinsi": df[kol_prov].astype(str).str.strip(),
+            "Kab/Kota": df[kol_kab].astype(str).str.strip(),
+        }
+    )
+    # Buang baris yang Provinsi dan Kab/Kota-nya sama-sama kosong
+    df_kerja = df_kerja[~((df_kerja["Provinsi"] == "") & (df_kerja["Kab/Kota"] == ""))].copy()
+
     for col_v, col_x in zip(kolom_v_terurut, kolom_x_target):
-        df[col_x] = df[col_v].apply(ke_float)
+        df_kerja[col_x] = df.loc[df_kerja.index, col_v].apply(ke_float)
 
     hasil_val["kolom_v_asli"] = kolom_v_terurut
     hasil_val["kolom_variabel"] = kolom_x_target
 
-    # Cek wilayah di luar 6 Provinsi Pulau Sulawesi
-    mask_luar = ~df["Provinsi"].str.upper().isin(PROVINSI_SULAWESI)
-    if mask_luar.any():
-        wilayah_luar = df.loc[mask_luar, ["Provinsi", "Kab/Kota"]]
-        hasil_val["valid"] = False
-        hasil_val["errors"].append(
-            f"Ditemukan {len(wilayah_luar)} baris di luar 6 Provinsi Pulau Sulawesi "
-            f"({', '.join(wilayah_luar['Provinsi'].unique())}). Aplikasi ini dibatasi khusus untuk Pulau Sulawesi."
-        )
-        return hasil_val
+    if batasi_sulawesi:
+        mask_luar = ~df_kerja["Provinsi"].str.upper().isin(PROVINSI_SULAWESI)
+        if mask_luar.any():
+            wilayah_luar = df_kerja.loc[mask_luar, ["Provinsi", "Kab/Kota"]]
+            hasil_val["valid"] = False
+            hasil_val["errors"].append(
+                f"Ditemukan {len(wilayah_luar)} baris di luar Pulau Sulawesi "
+                f"({', '.join(wilayah_luar['Provinsi'].unique())}). Ubah filter wilayah ke 'Seluruh Indonesia / Bebas Pulau' jika ingin menganalisis lintas pulau."
+            )
+            return hasil_val
 
     # Penyeragaman otomatis nama Kabupaten/Kota + koreksi manual
     gabungan_mapping = {**MAPPING_KAB_DEFAULT}
@@ -269,7 +480,7 @@ def validasi_dan_integrasi_data(
 
     log_seragam = []
     nama_baru_list = []
-    for _, row in df.iterrows():
+    for _, row in df_kerja.iterrows():
         asli = row["Kab/Kota"]
         bersih = re.sub(r"^(Kab\.|Kabupaten)\s+", "", asli, flags=re.IGNORECASE).strip()
         mapped = next(
@@ -282,12 +493,11 @@ def validasi_dan_integrasi_data(
             )
         nama_baru_list.append(mapped)
 
-    df["Kab/Kota"] = nama_baru_list
+    df_kerja["Kab/Kota"] = nama_baru_list
     if log_seragam:
         hasil_val["tabel_penyeragaman"] = pd.DataFrame(log_seragam).drop_duplicates()
 
-    # Cek duplikasi Kab/Kota
-    dup_input = df[df.duplicated(subset=["Provinsi", "Kab/Kota"], keep=False)]
+    dup_input = df_kerja[df_kerja.duplicated(subset=["Provinsi", "Kab/Kota"], keep=False)]
     if not dup_input.empty:
         hasil_val["valid"] = False
         hasil_val["errors"].append(
@@ -295,16 +505,16 @@ def validasi_dan_integrasi_data(
         )
         return hasil_val
 
-    # Pencocokan nama dengan Peta Spasial 81 Kab/Kota Sulawesi
-    df_spasial = peta_final.drop(columns=["geometry"]).rename(
+    # Pencocokan dengan peta referensi (seluruh Indonesia atau subset yang dimuat)
+    df_spasial = peta_referensi.drop(columns=["geometry"]).rename(
         columns={"WADMKK": "Kabupaten_Kota", "WADMPR": "Provinsi_Peta", "LUASWH": "Luas_BIG_km2"}
     )
-    df["Key_Kab"] = df["Kab/Kota"].str.strip().str.upper()
-    df["Key_Prov"] = df["Provinsi"].str.strip().str.upper()
+    df_kerja["Key_Kab"] = df_kerja["Kab/Kota"].str.strip().str.upper()
+    df_kerja["Key_Prov"] = df_kerja["Provinsi"].str.strip().str.upper()
     df_spasial["Key_Kab"] = df_spasial["Kabupaten_Kota"].str.strip().str.upper()
     df_spasial["Key_Prov"] = df_spasial["Provinsi_Peta"].str.strip().str.upper()
 
-    cek = df.merge(
+    cek = df_kerja.merge(
         df_spasial[["Key_Kab", "Key_Prov"]],
         on=["Key_Kab", "Key_Prov"],
         how="left",
@@ -333,7 +543,7 @@ def validasi_dan_integrasi_data(
         hasil_val["tabel_mismatch"] = pd.DataFrame(baris_saran)
         hasil_val["valid"] = False
         hasil_val["errors"].append(
-            f"Terdapat {len(mismatch)} nama Kabupaten/Kota yang belum cocok plek ketiplek dengan peta GeoJSON Sulawesi. "
+            f"Terdapat {len(mismatch)} nama Kabupaten/Kota yang belum cocok dengan peta referensi. "
             "Perbaiki pada tabel koreksi nama di bawah sebelum melanjutkan."
         )
         return hasil_val
@@ -348,38 +558,45 @@ def validasi_dan_integrasi_data(
         "Latitude",
     ]
     df_final = (
-        df.merge(df_spasial[kol_spasial_ambil], on=["Key_Kab", "Key_Prov"], how="inner")
+        df_kerja.merge(df_spasial[kol_spasial_ambil], on=["Key_Kab", "Key_Prov"], how="inner")
         .drop(columns=["Key_Kab", "Key_Prov"])
         .reset_index(drop=True)
     )
 
-    # Deteksi Missing Value hanya pada variabel X1..Xp (dari V1..Vp)
+    # Deteksi nilai kosong / gagal parse khusus pada variabel V1..Vp (X1..Xp)
     mask_na = df_final[kolom_x_target].isna().any(axis=1)
     if mask_na.any():
+        kol_bermasalah = [
+            col_x for col_x in kolom_x_target if df_final.loc[mask_na, col_x].isna().any()
+        ]
         hasil_val["info_missing"] = df_final.loc[mask_na, ["Provinsi", "Kab/Kota"] + kolom_x_target]
         hasil_val["valid"] = False
         hasil_val["errors"].append(
-            f"Ditemukan nilai kosong (missing value / non-numerik) pada {mask_na.sum()} wilayah pada variabel V1..Vp. "
-            "Lengkapi data terlebih dahulu agar perhitungan Z-Score dan jarak tidak menghasilkan NaN."
+            f"Ditemukan nilai kosong / non-numerik pada {mask_na.sum()} wilayah "
+            f"(kolom bermasalah: {', '.join(kol_bermasalah)})."
         )
         return hasil_val
 
-    # Deteksi Varians Nol pada variabel X1..Xp
     var_nol = [c for c in kolom_x_target if np.std(df_final[c].values, ddof=0) == 0]
     if var_nol:
         hasil_val["var_nol"] = var_nol
         hasil_val["valid"] = False
         hasil_val["errors"].append(
-            f"Variabel berikut memiliki varians nol (seluruh nilainya sama): {', '.join(var_nol)}. "
-            "Variabel konstan akan menyebabkan pembagian nol saat standardisasi Z-Score."
+            f"Variabel bervariansi nol: {', '.join(var_nol)}."
         )
         return hasil_val
 
-    if len(df_final) < 81:
-        hasil_val["warnings"].append(
-            f"Dataset memuat {len(df_final)} dari 81 Kab/Kota di Pulau Sulawesi (mode Data Sampel disarankan "
-            "untuk mengaktifkan uji kecukupan sampel KMO)."
-        )
+    if df_final["Provinsi"].nunique() > 1:
+        pulau_terdeteksi = set()
+        for prov_u in df_final["Provinsi"].str.upper().unique():
+            for nama_pulau, daftar_p in PULAU_PROVINSI_INDONESIA.items():
+                if prov_u in daftar_p:
+                    pulau_terdeteksi.add(nama_pulau)
+        if len(pulau_terdeteksi) > 1:
+            hasil_val["warnings"].append(
+                f"Wilayah input mencakup lebih dari satu pulau ({', '.join(sorted(pulau_terdeteksi))}). "
+                "Matriks jarak dan ketetanggaan spasial akan dihitung berdasarkan koordinat seluruh wilayah input."
+            )
 
     hasil_val["df_final"] = df_final
     return hasil_val
@@ -392,8 +609,9 @@ def hitung_pra_pemrosesan(
     df_final: pd.DataFrame,
     kolom_x: list[str],
     is_populasi: bool = True,
+    paksa_kmo: bool = False,
 ) -> dict:
-    """Menghitung statistik deskriptif, Z-Score, uji KMO (jika sampel), dan VIF."""
+    """Menghitung statistik deskriptif, Z-Score, uji KMO & Bartlett, serta VIF."""
     X_raw = df_final[kolom_x].values.astype(float)
     n, p = X_raw.shape
     ddof = 0 if is_populasi else 1
@@ -422,7 +640,7 @@ def hitung_pra_pemrosesan(
     tabel_zscore = bulat4(df_zscore)
 
     kmo_result = None
-    if not is_populasi:
+    if (not is_populasi) or paksa_kmo:
         R = np.corrcoef(X_std, rowvar=False)
         P_inv = np.linalg.pinv(R)
         diag_p = np.sqrt(np.maximum(np.diag(P_inv), 1e-15))
@@ -507,7 +725,7 @@ def hitung_pra_pemrosesan(
 
 
 # ==============================================================================
-# 5. MATRIKS SPASIAL, ALGORITMA PSO-V, LFGWC, DAN INDEKS VALIDITAS
+# 5. MATRIKS SPASIAL, PSO-V, LFGWC, DAN INDEKS VALIDITAS
 # ==============================================================================
 def bangun_matriks_spasial(df_final: pd.DataFrame) -> tuple[np.ndarray, float, pd.DataFrame]:
     """Menghitung matriks jarak Euclidean (km), d_thr optimal, dan tabel struktur ketetanggaan."""
@@ -538,7 +756,7 @@ def bangun_matriks_spasial(df_final: pd.DataFrame) -> tuple[np.ndarray, float, p
                 "Min_Tetangga": int(np.min(n_murni)),
                 "Median": float(np.median(n_efektif)),
                 "Rata_Rata": float(np.mean(n_efektif)),
-                "Maksimum": int(np.max(n_efektif)),
+                "Maksimum": int(np.max(n_murni)),
             }
         )
 
@@ -745,7 +963,7 @@ def hitung_semua_indeks_validitas(
     sigma_d = float(np.mean(cdist(X, V_mat, metric="sqeuclidean")))
     U_safe = np.clip(U_mat, 1e-15, 1.0)
     suku_k = [
-        np.mean(U_mat[:, k] ** 2) * ((np.log2(c) - np.mean(np.log2(U_safe[:, k]))) ** 2)
+        np.mean(U_mat[:, k] ** 2) * ((np.log2(max(c, 2)) - np.mean(np.log2(U_safe[:, k]))) ** 2)
         for k in range(c)
     ]
     ifv = float(np.mean(suku_k) * (sd_max / max(sigma_d, 1e-15)))
@@ -779,10 +997,12 @@ def buat_profil_klaster(
     V_akhir_z: np.ndarray,
     V_akhir_asli: np.ndarray,
     kolom_x: list[str],
+    palet_warna: list[str] | None = None,
 ) -> list[dict]:
     """Menyusun profil karakteristik otomatis tiap klaster berdasarkan centroid Z-Score & asli."""
     c = V_akhir_z.shape[0]
     n_total = len(df_anggota)
+    palet = palet_warna if palet_warna and len(palet_warna) >= c else dapatkan_palet_klaster(c)
     profil_list = []
 
     for k in range(c):
@@ -810,7 +1030,7 @@ def buat_profil_klaster(
         profil_list.append(
             {
                 "klaster": k + 1,
-                "warna": PALET_KLASTER[k % len(PALET_KLASTER)],
+                "warna": palet[k],
                 "jumlah_anggota": jml,
                 "persentase": round(persen, 2),
                 "dominan_tinggi": tinggi if tinggi else ["Tidak ada variabel menonjol di atas rata-rata (Z >= +0,50)"],
@@ -827,32 +1047,37 @@ def buat_profil_klaster(
 # ==============================================================================
 def plot_peta_klaster(
     df_final: pd.DataFrame,
-    peta_final: gpd.GeoDataFrame,
+    peta_referensi: gpd.GeoDataFrame,
     klaster_arr: np.ndarray,
     c: int,
-    judul_peta: str = "Peta Sebaran Hasil Klaster Kabupaten/Kota di Pulau Sulawesi",
+    judul_peta: str = "Peta Sebaran Hasil Klaster",
 ) -> plt.Figure:
-    """Menghasilkan peta tematik klaster Sulawesi resolusi tinggi berlatar putih akademis."""
+    """Menghasilkan peta tematik klaster otomatis menyesuaikan wilayah input & jumlah klaster c."""
+    palet = dapatkan_palet_klaster(c)
     gdf_plot = gpd.GeoDataFrame(
         df_final[["Provinsi", "Kab/Kota", "ID_Poligon"]].merge(
-            peta_final[["ID_Poligon", "geometry"]], on="ID_Poligon", how="left"
+            peta_referensi[["ID_Poligon", "geometry"]], on="ID_Poligon", how="left"
         ),
         geometry="geometry",
-        crs=peta_final.crs,
+        crs=peta_referensi.crs,
     )
     gdf_plot["Klaster"] = klaster_arr
     gdf_plot["geometry"] = gdf_plot.simplify(0.008)
 
-    fig, ax = plt.subplots(figsize=(8.5, 9.5), facecolor="#FFFFFF")
-    ax.set_facecolor("#F8FAFC")
-
-    peta_bg = peta_final.copy()
+    # Batasi latar belakang peta ke provinsi yang ada pada data input agar fokus pada wilayah diuji
+    prov_aktif = set(df_final["Provinsi"].str.strip().str.upper().unique())
+    peta_bg = peta_referensi[peta_referensi["WADMPR"].str.strip().str.upper().isin(prov_aktif)].copy()
+    if peta_bg.empty:
+        peta_bg = peta_referensi.copy()
     peta_bg["geometry"] = peta_bg.simplify(0.008)
+
+    fig, ax = plt.subplots(figsize=(8.5, 9.0), facecolor="#FFFFFF")
+    ax.set_facecolor("#F8FAFC")
     peta_bg.plot(ax=ax, color="#E2E8F0", edgecolor="#94A3B8", linewidth=0.35)
 
     legenda = []
     for k in range(1, c + 1):
-        warna = PALET_KLASTER[(k - 1) % len(PALET_KLASTER)]
+        warna = palet[k - 1]
         sub = gdf_plot[gdf_plot["Klaster"] == k]
         if not sub.empty:
             sub.plot(ax=ax, color=warna, edgecolor="#1E293B", linewidth=0.45)
@@ -861,21 +1086,21 @@ def plot_peta_klaster(
                 facecolor=warna,
                 edgecolor="#1E293B",
                 linewidth=0.5,
-                label=f"Klaster {k} ({len(sub)} Kab/Kota)",
+                label=f"Klaster {k} ({len(sub)} wilayah)",
             )
         )
 
     ax.legend(
         handles=legenda,
         title="Legenda Hasil Klaster",
-        loc="lower left",
+        loc="best",
         frameon=True,
         facecolor="#FFFFFF",
         edgecolor="#CBD5E1",
-        fontsize=9,
-        title_fontsize=10,
+        fontsize=8.5,
+        title_fontsize=9.5,
     )
-    ax.set_title(judul_peta, fontsize=12, fontweight="bold", color="#0F294A", pad=12)
+    ax.set_title(judul_peta, fontsize=11.5, fontweight="bold", color="#0F294A", pad=12)
     ax.set_xlabel("Longitude (BT)", fontsize=9.5, color="#334155")
     ax.set_ylabel("Latitude (LS/LU)", fontsize=9.5, color="#334155")
     ax.grid(True, linestyle="--", alpha=0.4, color="#94A3B8")
@@ -954,7 +1179,7 @@ def buat_pdf_panduan_gui() -> bytes:
     pdf.set_text_color(15, 41, 74)
     pdf.multi_cell(0, 8, "PETUNJUK PENGGUNAAN & GLOSARIUM SISTEM", align="C")
     pdf.set_font("Times", "B", 12)
-    pdf.multi_cell(0, 7, "Analisis Klaster Spasial LFGWC dan LFGWC-PSO-V Pulau Sulawesi", align="C")
+    pdf.multi_cell(0, 7, "Analisis Klaster Spasial LFGWC dan LFGWC-PSO-V", align="C")
     pdf.ln(4)
 
     def tambah_subjudul(teks):
@@ -972,36 +1197,37 @@ def buat_pdf_panduan_gui() -> bytes:
 
     tambah_subjudul("1. Cakupan Wilayah dan Ketentuan Input Data")
     tambah_paragraf(
-        "Aplikasi ini dirancang khusus untuk analisis pengelompokan spasial Kabupaten/Kota di Pulau Sulawesi "
-        "(6 Provinsi: Sulawesi Utara, Sulawesi Tengah, Sulawesi Selatan, Sulawesi Tenggara, Gorontalo, dan Sulawesi Barat). "
-        "Sistem mengakses variabel pada kolom berpola V1 s.d. Vp (j = 1, 2, ..., p) serta kolom wajib 'Provinsi' dan 'Kab/Kota'."
+        "Aplikasi mendukung analisis untuk Kabupaten/Kota di Sulawesi maupun seluruh Indonesia "
+        "(termasuk jumlah wilayah berapapun dan wilayah lintas pulau/berjauhan). "
+        "Kolom wajib adalah 'Provinsi' dan 'Kab/Kota' serta variabel berpola V1 s.d. Vp (j = 1, 2, ..., p). "
+        "Kolom lain di luar itu diperbolehkan ada pada file/spreadsheet, tetapi tidak diakses oleh analisis."
     )
 
-    tambah_subjudul("2. Validasi Otomatis Sebelum Eksekusi")
+    tambah_subjudul("2. Pembacaan Fleksibel & Validasi Otomatis")
     tambah_paragraf(
-        "Sebelum perhitungan dijalankan, sistem memeriksa: (1) Kecocokan nama Provinsi dan Kabupaten/Kota terhadap "
-        "81 poligon referensi BIG Pulau Sulawesi beserta fitur koreksi otomatis untuk perbedaan ejaan; "
-        "(2) Deteksi nilai kosong (missing value) pada V1..Vp; (3) Deteksi variabel bervariansi nol; dan (4) Kewajaran parameter "
-        "jumlah klaster c terhadap jumlah wilayah n."
+        "File CSV dan Excel (.xlsx) dibaca sebagai teks mentah terlebih dahulu lalu dikonversi secara fleksibel "
+        "terhadap pemisah desimal/ribuan (titik maupun koma) tanpa mengubah dataset asli. "
+        "Sebelum eksekusi, sistem memeriksa kecocokan nama wilayah dengan peta referensi, nilai kosong pada V1..Vp, "
+        "varians nol, dan kelayakan parameter."
     )
 
-    tambah_subjudul("3. Tahapan Analisis")
+    tambah_subjudul("3. Tahapan Analisis & Uji KMO")
     tambah_paragraf(
-        "- Jika pengguna memilih 'Data Sampel', sistem menjalankan Uji KMO dan Bartlett's Test sebelum uji VIF.\n"
-        "- Pada mode 'LFGWC-PSO-V', Tahap 1 menjalankan optimasi global PSO-V untuk memperoleh pusat klaster awal "
-        "optimal V^(0), lalu Tahap 2 menjalankan LFGWC hingga konvergen.\n"
-        "- Pada mode 'LFGWC Saja', algoritma langsung menginisialisasi pusat awal dan menjalankan iterasi spasial LFGWC."
+        "- Uji KMO (Kaiser-Meyer-Olkin) dan Bartlett's Test mengevaluasi kelayakan matriks korelasi antarvariabel "
+        "(KMO >= 0,50 layak; VIF < 10 memenuhi asumsi non-multikolinearitas).\n"
+        "- Mode LFGWC-PSO-V menjalankan optimasi PSO-V untuk pusat awal V^(0), lalu dilanjutkan iterasi LFGWC.\n"
+        "- Mode LFGWC Saja menjalankan inisialisasi pusat awal dan iterasi spasial LFGWC secara langsung."
     )
 
     tambah_subjudul("4. Glosarium Singkat Parameter dan Indeks")
     glosarium = [
-        ("m (Fuzzifier)", "Eksponen pembobot keanggotaan fuzzy (umumnya m = 2)."),
-        ("beta (Bobot Spasial)", "Proporsi pengaruh ketetanggaan spasial (0 <= beta <= 1), dengan alpha = 1 - beta."),
-        ("d_thr (Ambang Jarak)", "Radius jarak lokal (km) penentu tetangga spasial. Nilai 'Optimal' adalah jarak maksimum dari tetangga terdekat pertama seluruh wilayah."),
-        ("N_pop & delta (PSO-V)", "Jumlah partikel populasi PSO dan koefisien batas kecepatan maksimum partikel."),
-        ("Fungsi Fitnes f(z)", "Kebalikan dari fungsi objektif J_LFGWC (f = 1/J); nilai semakin besar menandakan solusi semakin optimal."),
-        ("IFV", "Index of Fuzzy Validity; indeks validitas klaster utama (nilai IFV terbesar menunjukkan partisi klaster paling optimal)."),
-        ("Uji KMO & VIF", "KMO mengukur kecukupan sampel (>= 0,50 layak); VIF mengukur multikolinearitas antarvariabel (< 10 memenuhi asumsi)."),
+        ("c (Jumlah Klaster)", "Banyaknya kelompok klaster yang dibentuk; palet warna otomatis menyesuaikan jika c > 7."),
+        ("m (Fuzzifier)", "Eksponen pembobot derajat keanggotaan fuzzy (m > 1, umumnya m = 2)."),
+        ("beta & alpha", "Bobot pengaruh spasial (0 <= beta <= 1) dan bobot non-spasial (alpha = 1 - beta)."),
+        ("d_thr", "Ambang batas jarak lokal (km) penentu ketetanggaan antarwilayah."),
+        ("N_pop, delta, w, phi", "Parameter PSO-V: ukuran populasi, batas kecepatan, bobot inersia, dan koefisien kognitif/sosial."),
+        ("IFV", "Index of Fuzzy Validity; nilai IFV yang lebih besar menunjukkan pemisahan & kekompakan klaster yang lebih baik."),
+        ("PC, MPC, PE, XB", "Partition Coefficient, Modified PC, Partition Entropy, dan Xie-Beni Index."),
     ]
     for istilah, arti in glosarium:
         pdf.set_x(pdf.l_margin)
