@@ -563,6 +563,7 @@ if tombol_eksekusi:
             dist_spasial, d_thr_opt, tabel_dthr = bangun_matriks_spasial(df_final)
 
             prog_skenario = st.progress(0.0, text=f"Menyiapkan {total_skenario} skenario...")
+            cache_pso_berantai = {}
 
             for idx_sk, comb in enumerate(kombinasi_skenario, start=1):
                 (
@@ -602,23 +603,45 @@ if tombol_eksekusi:
 
                 # Tahap 1: PSO-V Global mencari pusat klaster awal optimal V^(0)
                 t0_pso = time.time()
-                hasil_pso = jalankan_psov(
-                    X=X_std,
-                    c=int(c_val),
-                    m=float(m_val),
-                    N_pop=int(npop_val),
-                    omega_0=float(w0_val),
-                    omega_max=float(wmax_val),
-                    phi_1=float(phi1_val),
-                    phi_2=float(phi2_val),
-                    delta_val=float(delta_val),
-                    MaxIter_PSO=int(max_pso_val),
-                    epsilon_PSO=float(eps_val),
-                    MaxStagnant_PSO=int(stagnan_val),
-                    random_seed=int(seed_val),
+                kunci_grup_pso = (
+                    float(m_val),
+                    int(npop_val),
+                    float(w0_val),
+                    float(wmax_val),
+                    float(phi1_val),
+                    float(phi2_val),
+                    float(delta_val),
+                    int(max_pso_val),
+                    float(eps_val),
+                    int(stagnan_val),
+                    int(seed_val),
                 )
+                if kunci_grup_pso not in cache_pso_berantai:
+                    cache_pso_berantai[kunci_grup_pso] = {
+                        "rng": np.random.default_rng(int(seed_val)),
+                        "hasil_per_c": {},
+                    }
+                grup_pso = cache_pso_berantai[kunci_grup_pso]
+                c_maks_cache = max(grup_pso["hasil_per_c"].keys(), default=1)
+                for c_step in range(c_maks_cache + 1, int(c_val) + 1):
+                    grup_pso["hasil_per_c"][c_step] = jalankan_psov(
+                        X=X_std,
+                        c=c_step,
+                        m=float(m_val),
+                        N_pop=int(npop_val),
+                        omega_0=float(w0_val),
+                        omega_max=float(wmax_val),
+                        phi_1=float(phi1_val),
+                        phi_2=float(phi2_val),
+                        delta_val=float(delta_val),
+                        MaxIter_PSO=int(max_pso_val),
+                        epsilon_PSO=float(eps_val),
+                        MaxStagnant_PSO=int(stagnan_val),
+                        random_seed=int(seed_val),
+                        rng=grup_pso["rng"],
+                    )
+                hasil_pso = grup_pso["hasil_per_c"][int(c_val)]
                 t_pso_detik = time.time() - t0_pso
-
                 # Tahap 2: LFGWC Spasial dimulai dari V^(0) hasil PSO-V
                 t0_lfgwc = time.time()
                 hasil_lfgwc = jalankan_lfgwc(
