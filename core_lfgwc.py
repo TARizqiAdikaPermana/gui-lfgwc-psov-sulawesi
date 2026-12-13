@@ -910,10 +910,12 @@ def jalankan_psov(
     epsilon_PSO: float = 1e-6,
     MaxStagnant_PSO: int = 100,
     random_seed: int = 24050123130059,
+    rng: np.random.Generator | None = None,
     progress_callback=None,
 ) -> dict:
     """Tahap 1: Optimasi PSO-V Global mencari pusat klaster awal optimal V^(0)."""
-    rng = np.random.default_rng(random_seed)
+    if rng is None:
+        rng = np.random.default_rng(random_seed)
     p = X.shape[1]
     X_min, X_max = np.min(X, axis=0), np.max(X, axis=0)
     S = c * p
