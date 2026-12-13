@@ -1,4 +1,5 @@
 import io
+import re
 import time
 import numpy as np
 import pandas as pd
@@ -127,7 +128,7 @@ def get_template_excel_bytes():
             "V1": [69.89, 85.66, 83.45, 81.10],
             "V2": ["26.890,00", "105.770,00", "48.120,50", "92.340,00"],
             "V3": ["16,37", "4,43", "7,85", "5,90"],
-            "Catatan_Opsional_Diabaikan": ["Kolom bebas", "Tidak diakses", "Boleh ada", "Boleh kosong"],
+            "Kolom_Ekstra_Diabaikan": ["Bebas", "Tidak diakses", "Boleh ada", "Boleh kosong"],
         }
     )
     return ekspor_paket_excel({"Template_Format_Benar": df_tpl})
@@ -137,10 +138,10 @@ st.markdown(
     """
     <div class="header-banner">
         <div style="font-size:0.8rem; font-weight:600; color:#1B365D; text-transform:uppercase; letter-spacing:0.05em;">
-            Sistem Komputasi Statistik Spasial • Sulawesi & Seluruh Indonesia
+            Sistem Komputasi Statistik Spasial • Sulawesi &amp; Seluruh Indonesia
         </div>
         <h1 style="margin:0.2rem 0 0.35rem 0; font-size:1.75rem;">
-            Analisis Klaster Spasial LFGWC & LFGWC-PSO-V
+            Analisis Klaster Spasial LFGWC &amp; LFGWC-PSO-V
         </h1>
         <div style="font-size:0.92rem; color:#475569;">
             <i>Local Fuzzy Geographically Weighted Clustering</i> dengan Optimasi Pusat Klaster <i>Particle Swarm Optimization</i> (PSO-V)
@@ -151,7 +152,7 @@ st.markdown(
 )
 
 with st.spinner("Memuat peta referensi administrasi Kabupaten/Kota..."):
-    peta_referensi, info_peta = get_peta_indonesia_cached()
+    peta_referensi, _ = get_peta_indonesia_cached()
 
 with st.sidebar:
     st.markdown("### 1. Sumber Data Variabel")
@@ -334,10 +335,9 @@ with st.sidebar:
     )
     st.markdown(swatches_html, unsafe_allow_html=True)
 
-# Panduan & contoh format selalu tersedia di bagian atas atau tab meski data belum dimuat
 with st.expander("📘 Contoh Format Data Benar & Petunjuk Cepat", expanded=(st.session_state["df_input_aktif"] is None)):
     st.markdown(
-        """
+        r"""
         - **Kolom wajib:** `Provinsi` dan `Kab/Kota`, ditambah variabel berpola **`V1`, `V2`, ..., `Vp`** ($j = 1, 2, \dots, p$).
         - **Kolom lain diperbolehkan:** Anda boleh menyertakan kolom tambahan apa pun (misalnya `Kode`, `Sinyal`, `Catatan`, atau kolom kosong di luar `V1..Vp`), karena sistem **hanya mengakses** `Provinsi`, `Kab/Kota`, dan `V1..Vp`.
         - **Format angka fleksibel:** Mendukung titik maupun koma (contoh: `69,89` atau `69.89`, serta `1.247.912` atau `1247912`) tanpa mengubah dataset asli Anda.
@@ -348,9 +348,10 @@ with st.expander("📘 Contoh Format Data Benar & Petunjuk Cepat", expanded=(st.
         {
             "Provinsi": ["Gorontalo", "Sulawesi Selatan", "DKI Jakarta", "Bali"],
             "Kab/Kota": ["Boalemo", "Kota Makassar", "Kota Jakarta Selatan", "Kota Denpasar"],
-            "V1": ["69,89", "85,66", "84,20", "83,90"],
+            "V1": [69.89, 85.66, 84.20, 83.90],
             "V2": ["26.890,00", "105.770,00", "125.400,00", "64.150,00"],
-            "Kolom_Ekstra_Diabaikan": ["Bebas", "Tidak diproses", "Boleh kosong", "Boleh ada"],
+            "V3": ["16,37", "4,43", "7,85", "5,90"],
+            "Kolom_Ekstra_Diabaikan": ["Bebas", "Tidak diakses", "Boleh kosong", "Boleh ada"],
         }
     )
     st.dataframe(df_contoh, width="stretch", hide_index=True)
@@ -368,7 +369,6 @@ if st.session_state["df_input_aktif"] is None:
     )
     st.stop()
 
-# Tentukan peta referensi sesuai filter wilayah
 if filter_wilayah == "Khusus Pulau Sulawesi":
     peta_aktif = peta_referensi[
         peta_referensi["WADMPR"].str.upper().isin(PULAU_PROVINSI_INDONESIA["Sulawesi"])
@@ -856,9 +856,8 @@ else:
         if st.session_state["riwayat_perbandingan"]:
             sheets_ekspor["13_Perbandingan_Skenario"] = bulat4(pd.DataFrame(st.session_state["riwayat_perbandingan"]))
 
-        # Sertakan ringkasan seluruh skenario yang telah dijalankan dalam sesi ini
-        for idx_sk, (k_sk, dict_sk) in enumerate(list(st.session_state["paket_multi_skenario"].items())[-5:], start=1):
-            sheets_ekspor[f"Sk{idx_sk}_Klaster_{k_sk[:14]}"] = dict_sk["klaster"]
+        for idx_sk, (_, dict_sk) in enumerate(list(st.session_state["paket_multi_skenario"].items())[-5:], start=1):
+            sheets_ekspor[f"Sk{idx_sk}_Klaster"] = dict_sk["klaster"]
 
         excel_bytes = ekspor_paket_excel(sheets_ekspor)
 
